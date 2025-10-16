@@ -1,0 +1,27 @@
+{
+  "name": "m3-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Real-time voice clarification system with Reviewer and Participant frontends",
+  "workspaces": [
+    "apps/*",
+    "services/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "concurrently \"npm run dev:server\" \"npm run dev:reviewer\" \"npm run dev:participant\"",
+    "dev:server": "npm run dev --workspace=services/server",
+    "dev:reviewer": "npm run dev --workspace=apps/reviewer",
+    "dev:participant": "npm run dev --workspace=apps/participant",
+    "build": "npm run build --workspaces --if-present",
+    "build:shared": "npm run build --workspace=packages/shared"
+  },
+  "devDependencies": {
+    "concurrently": "^8.2.2",
+    "typescript": "^5.3.3"
+  },
+  "engines": {
+    "node": ">=18.0.0",
+    "npm": ">=9.0.0"
+  }
+}

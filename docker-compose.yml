@@ -1,0 +1,44 @@
+version: '3.8'
+
+services:
+  server:
+    build:
+      context: ./services/server
+      dockerfile: Dockerfile
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+    networks:
+      - m3-network
+    restart: unless-stopped
+
+  reviewer:
+    build:
+      context: ./apps/reviewer
+      dockerfile: Dockerfile
+    ports:
+      - "5173:80"
+    depends_on:
+      - server
+    networks:
+      - m3-network
+    restart: unless-stopped
+
+  participant:
+    build:
+      context: ./apps/participant
+      dockerfile: Dockerfile
+    ports:
+      - "5174:80"
+    depends_on:
+      - server
+    networks:
+      - m3-network
+    restart: unless-stopped
+
+networks:
+  m3-network:
+    driver: bridge
