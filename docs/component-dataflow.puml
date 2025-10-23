@@ -1,0 +1,109 @@
+@startuml M3_App_Component_Data_Flow
+
+title M3 App - Component-Level Data Flow
+
+package "Reviewer Frontend (Port 5173)" {
+    component "App.tsx" as ReviewerApp
+    component "useWebSocket" as ReviewerWS
+    component "useSpeechRecognition" as SpeechRec
+    component "Browser Speech API" as BrowserSpeech
+    
+    ReviewerApp --> ReviewerWS : sendFollowUp(items)
+    ReviewerApp --> SpeechRec : start() / stop()
+    SpeechRec --> BrowserSpeech : Recognition API
+    BrowserSpeech --> SpeechRec : transcript
+}
+
+package "Network Layer" {
+    cloud "WebSocket (Socket.IO)" as WebSocket {
+        component "Bi-directional\nEvent Stream" as EventStream
+    }
+}
+
+package "Server Backend (Port 3000)" {
+    component "index.ts\n(Main Server)" as ServerMain
+    component "openai.ts\n(AI Client)" as OpenAIClient
+    component "Message Cache\n(Set<string>)" as MessageCache
+    
+    ServerMain --> MessageCache : Check duplicate
+    ServerMain --> OpenAIClient : generateClarifyingQuestions()
+}
+
+package "OpenAI Platform" {
+    cloud "GPT-4o-mini API" as GPT
+}
+
+package "Participant Frontend (Port 5174)" {
+    component "App.tsx" as ParticipantApp
+    component "useParticipantWebSocket" as ParticipantWS
+    component "useSpeechSynthesis" as SpeechSynth
+    component "Speech Queue" as Queue
+    component "Browser Synthesis API" as BrowserSynth
+    
+    ParticipantApp --> ParticipantWS : Listen for questions
+    ParticipantApp --> SpeechSynth : speak(text)
+    SpeechSynth --> Queue : Add to queue
+    Queue --> BrowserSynth : Sequential playback
+}
+
+package "Shared Types Package" {
+    component "Type Definitions" as Types {
+        () "FollowUpPayload"
+        () "AgentQuestions"
+        () "ClientToServerEvents"
+        () "ServerToClientEvents"
+    }
+}
+
+' Data Flow: Reviewer → Server
+ReviewerWS -down-> EventStream : emit('followup:create')\n{\n  items: string[],\n  createdAt: number\n}
+
+EventStream -down-> ServerMain : Receive event
+
+' Data Flow: Server Processing
+ServerMain .left.> Types : Validate with\nvalidateFollowUpPayload()
+
+' Data Flow: Server → OpenAI
+ServerMain -right-> OpenAIClient : Request:\nitems[]
+OpenAIClient -right-> GPT : API Call:\nmodel, messages,\ntemperature
+GPT -left-> OpenAIClient : Response:\nquestions text
+OpenAIClient -left-> ServerMain : Return:\nstring
+
+' Data Flow: Server → Participant
+ServerMain -down-> EventStream : io.emit('agent:questions')\n{\n  text: string,\n  createdAt: number\n}
+
+EventStream -down-> ParticipantWS : Broadcast event
+
+' Data Flow: Participant Processing
+ParticipantWS --> ParticipantApp : Update questions state
+ParticipantApp --> SpeechSynth : Trigger speech
+SpeechSynth --> BrowserSynth : Audio output
+
+' Acknowledgment Flow
+ServerMain -up-> EventStream : emit('ack')\n{ success: boolean }
+EventStream -up-> ReviewerWS : Confirmation
+
+' Type Safety (compile-time)
+ReviewerWS .up.> Types : Import types
+ServerMain .up.> Types : Import types
+ParticipantWS .up.> Types : Import types
+
+note right of MessageCache
+  Prevents duplicate
+  processing of same
+  items list
+end note
+
+note right of Queue
+  Prevents audio overlap
+  FIFO processing
+  Sequential playback
+end note
+
+note bottom of Types
+  Shared across all services
+  Ensures type safety
+  Single source of truth
+end note
+
+@enduml

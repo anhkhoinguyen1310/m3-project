@@ -1,0 +1,114 @@
+@startuml M3_App_State_Transitions
+
+title M3 App - State Transitions & Data Flow
+
+state "Reviewer Frontend" as Reviewer {
+    state "Idle" as R_Idle
+    state "Listening (Mic)" as R_Listening
+    state "Processing Input" as R_Processing
+    state "Sending" as R_Sending
+    state "Acknowledged" as R_Ack
+    
+    [*] --> R_Idle : Page Load
+    R_Idle --> R_Listening : User clicks mic
+    R_Listening --> R_Processing : Transcript received
+    R_Idle --> R_Processing : User types + clicks send
+    R_Processing --> R_Sending : normalizeInput() → emit()
+    R_Sending --> R_Ack : Server 'ack' received
+    R_Ack --> R_Idle : Display confirmation
+    
+    R_Listening : Do: Capture audio
+    R_Listening : Data: transcript
+    R_Processing : Do: Split, trim, filter
+    R_Processing : Data: items[]
+    R_Sending : Do: emit('followup:create')
+    R_Sending : Payload: {items, createdAt}
+    R_Ack : Do: Show ✅ success
+}
+
+state "Server Backend" as Server {
+    state "Waiting" as S_Waiting
+    state "Validating" as S_Validating
+    state "Checking Cache" as S_Cache
+    state "Calling OpenAI" as S_OpenAI
+    state "Broadcasting" as S_Broadcasting
+    
+    [*] --> S_Waiting : Server started
+    S_Waiting --> S_Validating : 'followup:create' received
+    S_Validating --> S_Cache : ✓ Valid
+    S_Validating --> S_Waiting : ✗ Invalid → emit error
+    S_Cache --> S_OpenAI : ✓ Not duplicate
+    S_Cache --> S_Waiting : ✗ Duplicate → skip
+    S_OpenAI --> S_Broadcasting : Questions generated
+    S_Broadcasting --> S_Waiting : Broadcast complete
+    
+    S_Validating : Do: validateFollowUpPayload()
+    S_Validating : Check: items[], length, chars
+    S_Cache : Do: Check messageId in Set
+    S_Cache : Data: messageId = createdAt + items
+    S_OpenAI : Do: generateClarifyingQuestions()
+    S_OpenAI : API: GPT-4o-mini call
+    S_OpenAI : Fallback: Mock mode if quota exceeded
+    S_Broadcasting : Do: io.emit('agent:questions')
+    S_Broadcasting : Payload: {text, createdAt}
+}
+
+state "Participant Frontend" as Participant {
+    state "Connected" as P_Connected
+    state "Question Received" as P_Received
+    state "Deduplicating" as P_Dedup
+    state "Displaying" as P_Display
+    state "Queued for Speech" as P_Queued
+    state "Speaking" as P_Speaking
+    state "Speech Complete" as P_Complete
+    
+    [*] --> P_Connected : WebSocket connected
+    P_Connected --> P_Received : 'agent:questions' event
+    P_Received --> P_Dedup : Check processedIds
+    P_Dedup --> P_Display : ✓ New question
+    P_Dedup --> P_Connected : ✗ Already processed
+    P_Display --> P_Queued : Add to speech queue
+    P_Queued --> P_Speaking : processQueue()
+    P_Queued --> P_Queued : Already speaking → wait
+    P_Speaking --> P_Complete : utterance.onend
+    P_Complete --> P_Queued : Process next in queue
+    P_Complete --> P_Connected : Queue empty
+    
+    P_Dedup : Do: processedIds.has(createdAt)
+    P_Dedup : Data: Set<number>
+    P_Display : Do: Render question card
+    P_Display : UI: #N, text, timestamp
+    P_Queued : Data: queueRef.current[]
+    P_Speaking : Do: speechSynthesis.speak()
+    P_Speaking : State: isSpeaking = true
+    P_Complete : State: isSpeaking = false
+}
+
+Reviewer --> Server : WebSocket\nfollowup:create\n{items[], createdAt}
+Server --> Reviewer : WebSocket\nack\n{success, messageId}
+Server --> Participant : WebSocket\nagent:questions\n{text, createdAt}
+
+note right of Server
+  **Data Transformations:**
+  
+  Input: ["latency", "retry logic", "error states"]
+  ↓
+  Validation: ✓ 3 items, 35 chars total
+  ↓
+  MessageId: "1729012345678-latency,retry logic,error states"
+  ↓
+  OpenAI Prompt: "Items: latency, retry logic, error states"
+  ↓
+  Output: "Sorry to circle back — could you help me..."
+end note
+
+note bottom of Participant
+  **Speech Queue Prevents Overlap:**
+  
+  Question 1 arrives → speak immediately
+  Question 2 arrives → queue (wait)
+  Question 1 ends → dequeue Question 2
+  Question 2 speaks → isSpeaking = true
+end note
+
+@enduml

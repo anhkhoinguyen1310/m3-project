@@ -1,0 +1,61 @@
+@startuml M3_App_Simple_Data_Flow
+
+title M3 App - Simplified Data Flow
+
+skinparam BackgroundColor transparent
+skinparam defaultFontSize 14
+
+!define REVIEWER_COLOR #E3F2FD
+!define SERVER_COLOR #FFF3E0
+!define PARTICIPANT_COLOR #F1F8E9
+
+rectangle "**Reviewer**\n(Speaker)" as Reviewer REVIEWER_COLOR {
+    (🎤 Voice Input\nOR\n⌨️ Text Input)
+}
+
+rectangle "**Server**\n(Backend)" as Server SERVER_COLOR {
+    (1️⃣ Validate)
+    (2️⃣ AI Generate)
+    (3️⃣ Broadcast)
+}
+
+rectangle "**Participant**\n(Listener)" as Participant PARTICIPANT_COLOR {
+    (👁️ Display)
+    (🔊 Speak)
+}
+
+cloud "**OpenAI**\nGPT-4o-mini" as AI
+
+' Main Data Flow
+Reviewer -right-> Server : **Step 1**\nSend items:\n["latency", "retry", "error"]
+Server -up-> AI : **Step 2**\nRequest questions
+AI -down-> Server : **Step 3**\nReturn questions
+Server -right-> Participant : **Step 4**\nBroadcast:\n"Could you clarify...?"
+Server -left-> Reviewer : **Step 5**\nAck: ✅ Sent!
+
+note bottom of Reviewer
+  **Input Format:**
+  • Comma-separated items
+  • Max 8 items
+  • Max 300 chars total
+  
+  **Example:**
+  "latency, retry logic, error states"
+end note
+
+note bottom of Server
+  **Processing:**
+  ✓ Validate format
+  ✓ Check duplicates
+  ✓ Call OpenAI (or mock)
+  ✓ Broadcast to all participants
+end note
+
+note bottom of Participant
+  **Output:**
+  • Display question cards (#1, #2, ...)
+  • Speak questions sequentially
+  • No audio overlap (queue)
+end note
+
+@enduml

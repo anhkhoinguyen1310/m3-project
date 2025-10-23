@@ -1,0 +1,125 @@
+@startuml M3_App_Complete_Data_Flow
+
+title M3 App - Complete Data Flow Overview
+
+actor "Reviewer\n(User)" as ReviewerUser
+participant "Reviewer Frontend\n(React + Vite)\nlocalhost:5173" as Reviewer
+participant "WebSocket\nConnection" as WS1
+participant "Server\n(Fastify + Socket.IO)\nlocalhost:3000" as Server
+participant "OpenAI API\n(GPT-4o-mini)" as OpenAI
+participant "WebSocket\nBroadcast" as WS2
+participant "Participant Frontend\n(React + Vite)\nlocalhost:5174" as Participant
+actor "Participant\n(User)" as ParticipantUser
+
+== Initialization Phase ==
+Reviewer -> Server: WebSocket Connect
+activate Server
+Server --> Reviewer: Connection Established
+deactivate Server
+
+Participant -> Server: WebSocket Connect
+activate Server
+Server --> Participant: Connection Established\n(Status: Ready ✓)
+deactivate Server
+
+== User Input Phase ==
+ReviewerUser -> Reviewer: Click Mic Button OR\nType Text Input
+activate Reviewer
+
+alt Voice Input
+    Reviewer -> Reviewer: useSpeechRecognition.start()
+    Reviewer -> Reviewer: Browser Speech API\nCaptures Audio
+    Reviewer -> Reviewer: Transcript:\n"latency, retry logic, error states"
+else Text Input
+    ReviewerUser -> Reviewer: Type: "latency, retry logic, error states"
+    ReviewerUser -> Reviewer: Click Send Button
+end
+
+== Normalization Phase ==
+Reviewer -> Reviewer: normalizeInput():\n- Split by comma\n- Trim whitespace\n- Filter empties
+Reviewer -> Reviewer: Result:\n["latency", "retry logic", "error states"]
+
+== WebSocket Emission Phase ==
+Reviewer -> WS1: emit('followup:create')\n{\n  items: ["latency", "retry logic", "error states"],\n  createdAt: 1729012345678\n}
+deactivate Reviewer
+
+WS1 -> Server: Deliver Event
+activate Server
+
+== Server Processing Phase ==
+
+Server -> Server: Validate Payload:\n- Check items array not empty\n- Max 8 items\n- Max 300 chars total
+Server -> Server: ✓ Validation Passed
+
+Server -> Server: Check Duplicate:\nmessageId = "1729012345678-latency,retry logic,error states"
+Server -> Server: ✓ Not Duplicate
+
+Server -> WS1: emit('ack')\n{ success: true, messageId: "..." }
+WS1 -> Reviewer: Acknowledgment Received
+Reviewer -> ReviewerUser: Show: ✅ Sent:\n• latency\n• retry logic\n• error states
+
+== OpenAI Integration Phase ==
+
+Server -> OpenAI: POST /chat/completions\n{\n  model: "gpt-4o-mini",\n  messages: [\n    {role: "system", content: SYSTEM_PROMPT},\n    {role: "user", content: "Items: latency, retry logic, error states"}\n  ],\n  temperature: 0.7,\n  max_tokens: 150\n}
+
+activate OpenAI
+OpenAI -> OpenAI: Generate Questions:\n- Analyze items\n- Create polite clarifying questions\n- Format for speech
+OpenAI --> Server: Response:\n"Sorry to circle back — could you help me\nclarify what you mean by latency, retry logic,\nand error states?"
+deactivate OpenAI
+
+Server -> Server: Extract Response Text:\nquestions = response.choices[0].message.content
+
+== Broadcast Phase ==
+
+Server -> WS2: io.emit('agent:questions')\n{\n  text: "Sorry to circle back...",\n  createdAt: 1729012346789\n}
+deactivate Server
+
+WS2 -> Participant: Broadcast to All Clients
+activate Participant
+
+== Participant Processing Phase ==
+
+Participant -> Participant: Receive Event:\nuseParticipantWebSocket\ndetects new question
+
+Participant -> Participant: Check if processed:\nprocessedIds.has(createdAt)?\n✗ Not processed yet
+
+Participant -> Participant: Add to questions array:\nsetQuestions([...prev, newQuestion])
+
+Participant -> Participant: Add to processedIds:\nprocessedIds.add(createdAt)
+
+== Display Phase ==
+
+Participant -> ParticipantUser: Display Question Card:\n#1\n"Sorry to circle back..."\n17:48:02
+
+== Speech Synthesis Phase ==
+
+Participant -> Participant: speak(question.text):\nuseSpeechSynthesis hook
+
+Participant -> Participant: Add to speech queue:\nqueueRef.current.push({\n  text: "Sorry to circle back...",\n  id: 1729012346789\n})
+
+Participant -> Participant: processQueue():\nCheck if already speaking
+
+alt Not Currently Speaking
+    Participant -> Participant: Create Utterance:\nrate: 1.0, pitch: 1.0, lang: 'en-US'
+    Participant -> Participant: window.speechSynthesis.speak()
+    Participant -> ParticipantUser: 🔊 Audio Playback:\n"Sorry to circle back — could you\nhelp me clarify what you mean by\nlatency, retry logic, and error states?"
+else Already Speaking
+    Participant -> Participant: Keep in queue\n(prevents overlap)
+    note right: Will play after\ncurrent speech ends
+end
+
+deactivate Participant
+
+== Completion Phase ==
+
+Participant -> Participant: utterance.onend event
+Participant -> Participant: setIsSpeaking(false)
+Participant -> Participant: Process next in queue\n(if any)
+
+note over Reviewer, Participant
+  System ready for next input
+  Reviewer can send more items
+  Participant listening for questions
+end note
+
+@enduml

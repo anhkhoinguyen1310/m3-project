@@ -1,0 +1,159 @@
+@startuml M3_App_Deployment_Architecture
+
+title M3 App - Deployment Architecture & Data Flow
+
+!define LIGHTORANGE #FFE0B2
+!define LIGHTBLUE #BBDEFB
+!define LIGHTGREEN #C8E6C9
+
+node "Host Machine (macOS)" {
+    
+    package "Docker Network: m3-network" as DockerNet {
+        
+        node "Server Container" as ServerContainer LIGHTGREEN {
+            artifact "Node.js 18 Alpine" as NodeRuntime
+            component "Fastify Server" as Fastify {
+                portin "Port 3000" as Port3000
+            }
+            component "Socket.IO Server" as SocketIOServer
+            component "OpenAI Client" as OpenAIClient
+            storage ".env file" as EnvFile {
+                Port3000 --> EnvFile : Read config
+            }
+            
+            NodeRuntime --> Fastify
+            Fastify --> SocketIOServer
+            Fastify --> OpenAIClient
+        }
+        
+        node "Reviewer Container" as ReviewerContainer LIGHTBLUE {
+            artifact "Nginx Alpine" as NginxReviewer
+            component "React App (SPA)" as ReviewerSPA
+            component "Socket.IO Client" as SocketIOReviewer
+            portin "Port 80 (internal)" as ReviewerPort
+            
+            NginxReviewer --> ReviewerSPA
+            ReviewerSPA --> SocketIOReviewer
+        }
+        
+        node "Participant Container" as ParticipantContainer LIGHTORANGE {
+            artifact "Nginx Alpine" as NginxParticipant
+            component "React App (SPA)" as ParticipantSPA
+            component "Socket.IO Client" as SocketIOParticipant
+            portin "Port 80 (internal)" as ParticipantPort
+            
+            NginxParticipant --> ParticipantSPA
+            ParticipantSPA --> SocketIOParticipant
+        }
+    }
+    
+    cloud "Port Mapping" as PortMapping {
+        interface "localhost:3000" as HostPort3000
+        interface "localhost:5173" as HostPort5173
+        interface "localhost:5174" as HostPort5174
+    }
+    
+    HostPort3000 -down-> Port3000 : HTTP/WebSocket
+    HostPort5173 -down-> ReviewerPort : HTTP
+    HostPort5174 -down-> ParticipantPort : HTTP
+}
+
+cloud "External Services" {
+    cloud "OpenAI Platform" as OpenAI {
+        interface "api.openai.com" as OpenAIAPI
+    }
+}
+
+actor "Reviewer User" as ReviewerUser
+actor "Participant User" as ParticipantUser
+
+' User Access
+ReviewerUser -down-> HostPort5173 : **1. Open Browser**\nhttp://localhost:5173
+ParticipantUser -down-> HostPort5174 : **1. Open Browser**\nhttp://localhost:5174
+
+' Frontend → Server WebSocket
+SocketIOReviewer .down.> SocketIOServer : **2. WebSocket Connect**\nTransport: websocket/polling
+SocketIOParticipant .down.> SocketIOServer : **2. WebSocket Connect**\nTransport: websocket/polling
+
+' Server → OpenAI API
+OpenAIClient -up-> OpenAIAPI : **3. HTTPS Request**\nPOST /v1/chat/completions\nBearer token auth
+
+' Data Flow Labels
+note right of SocketIOReviewer
+  **Reviewer → Server:**
+  Event: 'followup:create'
+  Data: {
+    items: string[],
+    createdAt: number
+  }
+  
+  **Server → Reviewer:**
+  Event: 'ack'
+  Data: {
+    success: boolean,
+    messageId: string
+  }
+end note
+
+note left of SocketIOParticipant
+  **Server → Participant:**
+  Event: 'agent:questions'
+  Data: {
+    text: string,
+    createdAt: number
+  }
+  
+  Broadcast to ALL
+  connected participants
+end note
+
+note bottom of OpenAIClient
+  **Request to OpenAI:**
+  {
+    model: "gpt-4o-mini",
+    messages: [{role, content}],
+    temperature: 0.7,
+    max_tokens: 150
+  }
+  
+  **Response from OpenAI:**
+  {
+    choices: [{
+      message: {
+        content: "questions..."
+      }
+    }]
+  }
+  
+  **Fallback:** Mock mode if
+  USE_MOCK_OPENAI=true
+end note
+
+note bottom of DockerNet
+  **Docker Compose Features:**
+  - Shared network for inter-container communication
+  - Volume mounts for source code (development)
+  - Health checks for service readiness
+  - Automatic restart on failure
+  - Environment variable injection
+end note
+
+legend right
+  **Data Flow Summary:**
+  
+  1. User opens browser → Nginx serves SPA
+  2. SPA establishes WebSocket → Server
+  3. User inputs items → Server receives
+  4. Server validates → OpenAI generates
+  5. Server broadcasts → Participant receives
+  6. Participant displays + speaks
+  
+  **Key Technologies:**
+  - WebSocket: Bi-directional real-time communication
+  - Docker: Container isolation & orchestration
+  - Nginx: Static file serving & reverse proxy
+  - OpenAI: AI-powered question generation
+  - Browser APIs: Speech recognition & synthesis
+endlegend
+
+@enduml

@@ -1,0 +1,104 @@
+@startuml M3_App_Use_Case_Diagram
+
+title M3 App - Use Case Diagram
+
+left to right direction
+skinparam packageStyle rectangle
+
+actor "Reviewer\n(Speaker)" as Reviewer
+actor "Participant\n(Listener)" as Participant
+
+rectangle "M3 Application System" {
+    
+    ' Reviewer Use Cases
+    package "Reviewer Frontend" {
+        usecase "Record Voice Input" as UC1
+        usecase "Type Text Input" as UC2
+        usecase "Send Item List" as UC3
+        usecase "View Confirmation" as UC4
+    }
+    
+    ' Participant Use Cases
+    package "Participant Frontend" {
+        usecase "Receive Questions" as UC5
+        usecase "View Question Cards" as UC6
+        usecase "Hear Spoken Questions" as UC7
+    }
+    
+    ' Backend Use Cases
+    package "Server Backend" {
+        usecase "Validate Input" as UC8
+        usecase "Generate Questions\n(via OpenAI)" as UC9
+        usecase "Broadcast to Participants" as UC10
+    }
+    
+    ' External System
+    package "External Services" {
+        usecase "AI Question\nGeneration" as UC11
+    }
+}
+
+' Reviewer Interactions
+Reviewer --> UC1 : Clicks mic button
+Reviewer --> UC2 : Types items manually
+Reviewer --> UC3 : Sends list
+Reviewer <-- UC4 : Sees success message
+
+' Participant Interactions
+Participant <-- UC5 : WebSocket notification
+Participant <-- UC6 : Sees on screen
+Participant <-- UC7 : Hears audio
+
+' System Interactions
+UC1 ..> UC3 : <<extends>>\nauto-send
+UC2 ..> UC3 : <<extends>>\nmanual send
+
+UC3 --> UC8 : triggers
+UC8 --> UC9 : if valid
+UC9 --> UC11 : calls
+UC11 ..> UC9 : returns questions
+UC9 --> UC10 : sends result
+UC10 ..> UC4 : ack to reviewer
+UC10 --> UC5 : broadcasts
+
+UC5 ..> UC6 : updates UI
+UC5 ..> UC7 : triggers speech
+
+note right of UC1
+  **Voice Input Flow:**
+  1. Browser Speech Recognition
+  2. Auto-captures transcript
+  3. Auto-sends when done
+end note
+
+note right of UC9
+  **AI Generation:**
+  - Uses GPT-4o-mini
+  - Creates polite questions
+  - Falls back to mock if quota exceeded
+end note
+
+note left of UC7
+  **Speech Queue:**
+  - Prevents audio overlap
+  - Sequential playback
+  - FIFO order
+end note
+
+legend right
+  **Primary Actors:**
+  • Reviewer: Inputs items to clarify
+  • Participant: Receives clarifying questions
+  
+  **Key Flows:**
+  → User action
+  ← System response
+  ..> System internal flow
+  
+  **Technologies:**
+  • Voice: Web Speech API
+  • Real-time: WebSocket (Socket.IO)
+  • AI: OpenAI GPT-4o-mini
+endlegend
+
+@enduml
